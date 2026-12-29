@@ -383,3 +383,120 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/payload/payload.img
             ${{ steps.refs.outputs.work_dir }}/kernel/kernel.macho
             ${{ steps.refs.outputs.work_dir }}/package.manifest.json
+
+      # Fork-only additions: the upstream package workflow does not build or upload
+      # userdata-root.img. Build it here on the same macOS runner, split it into
+      # artifacts below 10 GB each, and keep the small report for verification.
+      - name: free build tree before userdata
+        if: inputs.os == 'macos'
+        run: |
+          df -h /
+          du -sh "${{ github.workspace }}/${{ steps.refs.outputs.work_dir }}/tree" || true
+          rm -rf "${{ github.workspace }}/${{ steps.refs.outputs.work_dir }}/tree"
+          df -h /
+
+      - name: userdata root image
+        if: inputs.os == 'macos'
+        working-directory: UniXNU
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ steps.seed-key.outputs.seed }}
+        run: |
+          ./unixnu build userdata --os macos-27 -D ../device
+          ls -lh "${{ github.workspace }}/${{ steps.refs.outputs.work_dir }}/userdata/"
+
+      - name: split userdata root image
+        if: inputs.os == 'macos'
+        run: |
+          set -euo pipefail
+          df -h /
+          rm -rf "${{ github.workspace }}/UniXNU/out/ipsw" "${{ github.workspace }}/UniXNU/out/feeds" "$HOME/Library/Caches/Homebrew"
+          python3 - "${{ github.workspace }}/${{ steps.refs.outputs.work_dir }}/userdata" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+
+          out = Path(sys.argv[1])
+          image = out / 'userdata-root.img'
+          report = json.loads((out / 'userdata-root.json').read_text())
+          size = image.stat().st_size
+          parts = 5
+          chunk = (size + parts - 1) // parts
+          digest = hashlib.sha256()
+          for i in range(parts):
+              part = out / f'userdata-root.img.part-{i + 1:02d}'
+              remaining = min(chunk, size - i * chunk)
+              with image.open('rb') as source, part.open('wb') as target:
+                  while remaining > 0:
+                      block = source.read(min(16 * 1024 * 1024, remaining))
+                      if not block:
+                          raise SystemExit('short read while splitting userdata-root.img')
+                      target.write(block)
+                      digest.update(block)
+                      remaining -= len(block)
+              print(part.name, part.stat().st_size)
+          if digest.hexdigest() != report['image_sha256']:
+              raise SystemExit('split parts do not hash to the userdata report image_sha256')
+          print('image_sha256', digest.hexdigest())
+          image.unlink()
+          PY
+          df -h /
+
+      - name: upload userdata part 01
+        if: inputs.os == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-macos-16k-part-01
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.refs.outputs.work_dir }}/userdata/userdata-root.img.part-01
+
+      - name: upload userdata part 02
+        if: inputs.os == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-macos-16k-part-02
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.refs.outputs.work_dir }}/userdata/userdata-root.img.part-02
+
+      - name: upload userdata part 03
+        if: inputs.os == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-macos-16k-part-03
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.refs.outputs.work_dir }}/userdata/userdata-root.img.part-03
+
+      - name: upload userdata part 04
+        if: inputs.os == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-macos-16k-part-04
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.refs.outputs.work_dir }}/userdata/userdata-root.img.part-04
+
+      - name: upload userdata part 05
+        if: inputs.os == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-macos-16k-part-05
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ steps.refs.outputs.work_dir }}/userdata/userdata-root.img.part-05
+
+      - name: upload userdata report
+        if: inputs.os == 'macos'
+        uses: actions/upload-artifact@v4
+        with:
+          name: userdata-macos-16k-report
+          retention-days: 3
+          if-no-files-found: error
+          path: ${{ steps.refs.outputs.work_dir }}/userdata/userdata-root.json
